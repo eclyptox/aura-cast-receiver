@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Aura</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+<style>
+  @font-face { font-family: "Inter"; src: url("fonts/inter.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+  @font-face { font-family: "Inter Tight"; src: url("fonts/inter_tight.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+
+  :root {
+    --void: #06080e;
+    --ink1: #eef2f8;
+    --ink2: #b8c0ce;
+    --ink3: #7d8696;
+    --aura: #7ad7f0;
+    --violet: #a996ff;
+    --accent: #7ad7f0;        /* lo cambia la carátula */
+    --accent-soft: rgba(122, 215, 240, 0.35);
+    --ease: cubic-bezier(.22, .8, .24, 1);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--void); color: var(--ink1);
+    font-family: "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    cursor: none;
+  }
+  audio { display: none; }
+
+  /* ── Fondo: la carátula muy desenfocada, a la deriva ─────────────────── */
+  .backdrop { position: fixed; inset: -12%; z-index: 0; }
+  .backdrop .layer {
+    position: absolute; inset: 0;
+    background-size: cover; background-position: center;
+    filter: blur(90px) saturate(1.5) brightness(.62);
+    opacity: 0; transition: opacity 1.6s var(--ease);
+    animation: drift 70s ease-in-out infinite alternate;
+  }
+  .backdrop .layer.on { opacity: 1; }
+  @keyframes drift {
+    from { transform: scale(1.15) translate(-2%, -1%) rotate(0deg); }
+    to   { transform: scale(1.3) translate(2%, 2%) rotate(4deg); }
+  }
+  .veil {
+    position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background:
+      radial-gradient(120% 90% at 30% 50%, transparent 0%, rgba(6, 8, 14, .35) 55%, rgba(6, 8, 14, .85) 100%),
+      linear-gradient(180deg, rgba(6, 8, 14, .25) 0%, transparent 30%, rgba(6, 8, 14, .55) 100%);
+  }
+  .grain {
+    position: fixed; inset: 0; z-index: 2; pointer-events: none; opacity: .05;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+  }
+
+  /* ── Escenario (márgenes seguros de la tele) ─────────────────────────── */
+  .stage {
+    position: fixed; inset: 0; z-index: 3;
+    padding: 5.5vh 6vw;
+    display: flex; flex-direction: column;
+    transition: transform 8s var(--ease);
+  }
+  .top { display: flex; align-items: center; justify-content: space-between; height: 6vh; }
+  .brand { display: flex; align-items: center; gap: 1.1vh; opacity: .9; }
+  .brand svg { height: 3.6vh; width: auto; }
+  .brand span { font-family: "Inter Tight"; font-weight: 650; font-size: 3vh; letter-spacing: -.01em; }
+  .clock { font-family: "Inter Tight"; font-weight: 500; font-size: 3.2vh; color: var(--ink2); font-variant-numeric: tabular-nums; }
+
+  /* ── Ahora suena ─────────────────────────────────────────────────────── */
+  .now {
+    flex: 1; display: grid; grid-template-columns: auto 1fr; align-items: center;
+    gap: 6vw; padding: 2vh 0 0;
+    opacity: 0; transform: translateY(2vh);
+    transition: opacity .9s var(--ease), transform .9s var(--ease);
+  }
+  body.has-media .now { opacity: 1; transform: none; }
+
+  .cover-wrap { position: relative; width: 56vh; height: 56vh; }
+  .cover-glow {
+    position: absolute; inset: 6%; border-radius: 4vh;
+    background: var(--accent); filter: blur(9vh); opacity: .55;
+    transition: background 1.6s var(--ease), opacity 1s var(--ease);
+  }
+  .cover {
+    position: absolute; inset: 0; border-radius: 3.2vh; overflow: hidden;
+    background: #11141c center/cover no-repeat;
+    box-shadow: 0 4vh 10vh rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .08) inset;
+    transition: transform .9s var(--ease), filter .9s var(--ease), opacity .7s var(--ease);
+  }
+  .cover.swap { opacity: 0; transform: scale(.94); }
+  body.paused .cover { transform: scale(.955); filter: saturate(.7) brightness(.8); }
+  body.paused .cover-glow { opacity: .25; }
+  .cover .placeholder { position: absolute; inset: 0; display: grid; place-items: center; }
+  .cover .placeholder svg { width: 32%; opacity: .5; }
+
+  .info { min-width: 0; display: flex; flex-direction: column; }
+  .eyebrow {
+    display: flex; align-items: center; gap: 1.2vh;
+    font-weight: 650; font-size: 1.9vh; letter-spacing: .32em; text-transform: uppercase;
+    color: var(--accent); transition: color 1.6s var(--ease);
+  }
+  .eq { display: flex; align-items: flex-end; gap: .45vh; height: 2.1vh; }
+  .eq i { width: .5vh; border-radius: .3vh; background: currentColor; height: 35%; }
+  body.playing .eq i { animation: eq 1s ease-in-out infinite; }
+  .eq i:nth-child(2) { animation-delay: -.35s !important; }
+  .eq i:nth-child(3) { animation-delay: -.7s !important; }
+  @keyframes eq { 0%, 100% { height: 30%; } 50% { height: 100%; } }
+
+  .title {
+    margin-top: 2.6vh;
+    font-family: "Inter Tight"; font-weight: 700; font-size: 8.4vh; line-height: 1.02; letter-spacing: -.025em;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+    text-wrap: balance;
+  }
+  .artist { margin-top: 2vh; font-size: 4vh; font-weight: 500; color: var(--ink1); opacity: .88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .album { margin-top: .9vh; font-size: 2.7vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fade { transition: opacity .6s var(--ease), transform .6s var(--ease); }
+  .fade.swap { opacity: 0; transform: translateX(2vh); }
+
+  .progress { margin-top: 5.5vh; max-width: 92vh; }
+  .bar { position: relative; height: .75vh; border-radius: 1vh; background: rgba(255, 255, 255, .14); overflow: hidden; }
+  .fill {
+    position: absolute; inset: 0 auto 0 0; width: 0%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent), var(--violet));
+    box-shadow: 0 0 2.4vh var(--accent-soft);
+  }
+  body.buffering .bar::after {
+    content: ""; position: absolute; inset: 0;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .35), transparent);
+    animation: shimmer 1.3s linear infinite;
+  }
+  @keyframes shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+  .times {
+    display: flex; justify-content: space-between; margin-top: 1.4vh;
+    font-family: "Inter Tight"; font-size: 2.2vh; font-weight: 500; color: var(--ink3); font-variant-numeric: tabular-nums;
+  }
+  .state-pill {
+    display: inline-flex; align-items: center; gap: 1vh; margin-top: 3.2vh; align-self: flex-start;
+    padding: 1vh 2vh 1vh 1.6vh; border-radius: 10vh;
+    background: rgba(255, 255, 255, .1); backdrop-filter: blur(20px);
+    font-size: 2.1vh; font-weight: 600; color: var(--ink1);
+    opacity: 0; transform: translateY(1vh); transition: opacity .5s var(--ease), transform .5s var(--ease);
+  }
+  .state-pill svg { height: 2.2vh; }
+  body.paused .state-pill { opacity: 1; transform: none; }
+
+  /* ── A continuación ──────────────────────────────────────────────────── */
+  .next {
+    display: flex; align-items: center; gap: 2vh; align-self: flex-end;
+    padding: 1.4vh 2.6vh 1.4vh 1.4vh; border-radius: 2.2vh;
+    background: rgba(10, 12, 20, .42); backdrop-filter: blur(24px);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .07) inset;
+    max-width: 62vh;
+    opacity: 0; transform: translateY(2vh); transition: opacity .8s var(--ease), transform .8s var(--ease);
+  }
+  body.has-next .next { opacity: 1; transform: none; }
+  .next .thumb { width: 7vh; height: 7vh; border-radius: 1.2vh; background: #11141c center/cover no-repeat; flex: none; }
+  .next .label { font-size: 1.6vh; font-weight: 650; letter-spacing: .24em; text-transform: uppercase; color: var(--ink3); }
+  .next .what { margin-top: .5vh; font-size: 2.4vh; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .next .who { font-size: 2vh; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .next .txt { min-width: 0; }
+
+  /* ── En espera ───────────────────────────────────────────────────────── */
+  .idle {
+    position: fixed; inset: 0; z-index: 4; display: grid; place-items: center; text-align: center;
+    transition: opacity 1s var(--ease);
+  }
+  body.has-media .idle { opacity: 0; pointer-events: none; }
+  .idle .mark svg { height: 16vh; }
+  .idle .mark path { animation: breathe 3.2s ease-in-out infinite; transform-origin: center; transform-box: fill-box; }
+  .idle .mark path:nth-child(2) { animation-delay: -.4s; }
+  .idle .mark path:nth-child(3) { animation-delay: -.8s; }
+  .idle .mark path:nth-child(4) { animation-delay: -1.2s; }
+  .idle .mark path:nth-child(5) { animation-delay: -1.6s; }
+  @keyframes breathe { 0%, 100% { transform: scaleY(.7); opacity: .7; } 50% { transform: scaleY(1); opacity: 1; } }
+  .idle h1 { margin-top: 3.4vh; font-family: "Inter Tight"; font-size: 7vh; font-weight: 700; letter-spacing: -.03em; }
+  .idle p { margin-top: 1.4vh; font-size: 2.6vh; color: var(--ink2); }
+  .idle .glow {
+    position: fixed; width: 80vh; height: 80vh; border-radius: 50%; z-index: -1;
+    background: radial-gradient(circle, rgba(122, 215, 240, .22), rgba(169, 150, 255, .12) 45%, transparent 70%);
+    animation: orbit 24s ease-in-out infinite alternate;
+  }
+  @keyframes orbit { from { transform: translate(-20vw, -8vh); } to { transform: translate(20vw, 8vh); } }
+</style>
+</head>
+<body>
+  <audio id="media" preload="auto"></audio>
+
+  <div class="backdrop"><div class="layer" id="bgA"></div><div class="layer" id="bgB"></div></div>
+  <div class="veil"></div>
+  <div class="grain"></div>
+
+  <div class="idle">
+    <div class="glow"></div>
+    <div>
+      <div class="mark">
+        <svg viewBox="37 34 38 40" aria-hidden="true">
+          <defs><linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7AD7F0"/><stop offset="1" stop-color="#A996FF"/></linearGradient></defs>
+          <path fill="url(#g1)" d="M37,50a3,3 0 0,1 6,0v8a3,3 0 0,1 -6,0z"/>
+          <path fill="url(#g1)" d="M45,42a3,3 0 0,1 6,0v24a3,3 0 0,1 -6,0z"/>
+          <path fill="url(#g1)" d="M53,34a3,3 0 0,1 6,0v40a3,3 0 0,1 -6,0z"/>
+          <path fill="url(#g1)" d="M61,44a3,3 0 0,1 6,0v20a3,3 0 0,1 -6,0z"/>
+          <path fill="url(#g1)" d="M69,49a3,3 0 0,1 6,0v10a3,3 0 0,1 -6,0z"/>
+        </svg>
+      </div>
+      <h1>Aura</h1>
+      <p id="idleText">Elige qué escuchar desde el móvil</p>
+    </div>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="top">
+      <div class="brand">
+        <svg viewBox="37 34 38 40" aria-hidden="true">
+          <defs><linearGradient id="g2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7AD7F0"/><stop offset="1" stop-color="#A996FF"/></linearGradient></defs>
+          <path fill="url(#g2)" d="M37,50a3,3 0 0,1 6,0v8a3,3 0 0,1 -6,0z M45,42a3,3 0 0,1 6,0v24a3,3 0 0,1 -6,0z M53,34a3,3 0 0,1 6,0v40a3,3 0 0,1 -6,0z M61,44a3,3 0 0,1 6,0v20a3,3 0 0,1 -6,0z M69,49a3,3 0 0,1 6,0v10a3,3 0 0,1 -6,0z"/>
+        </svg>
+        <span>Aura</span>
+      </div>
+      <div class="clock" id="clock"></div>
+    </div>
+
+    <div class="now">
+      <div class="cover-wrap">
+        <div class="cover-glow"></div>
+        <div class="cover" id="cover">
+          <div class="placeholder" id="coverPh">
+            <svg viewBox="37 34 38 40"><path fill="#7d8696" d="M37,50a3,3 0 0,1 6,0v8a3,3 0 0,1 -6,0z M45,42a3,3 0 0,1 6,0v24a3,3 0 0,1 -6,0z M53,34a3,3 0 0,1 6,0v40a3,3 0 0,1 -6,0z M61,44a3,3 0 0,1 6,0v20a3,3 0 0,1 -6,0z M69,49a3,3 0 0,1 6,0v10a3,3 0 0,1 -6,0z"/></svg>
+          </div>
+        </div>
+      </div>
+      <div class="info">
+        <div class="eyebrow"><span class="eq"><i></i><i></i><i></i></span><span id="eyebrow">Ahora suena</span></div>
+        <div class="fade" id="text">
+          <div class="title" id="title"></div>
+          <div class="artist" id="artist"></div>
+          <div class="album" id="album"></div>
+        </div>
+        <div class="progress">
+          <div class="bar"><div class="fill" id="fill"></div></div>
+          <div class="times"><span id="elapsed">0:00</span><span id="remaining">-0:00</span></div>
+        </div>
+        <div class="state-pill">
+          <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>
+          En pausa
+        </div>
+      </div>
+    </div>
+
+    <div class="next" id="next">
+      <div class="thumb" id="nextThumb"></div>
+      <div class="txt">
+        <div class="label">A continuación</div>
+        <div class="what" id="nextTitle"></div>
+        <div class="who" id="nextArtist"></div>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const body = document.body;
+  const fw = cast.framework;
+  const Ev = fw.events.EventType;
+
+  const context = fw.CastReceiverContext.getInstance();
+  const player = context.getPlayerManager();
+  player.setMediaElement($("media"));
+
+  // ── Reloj y deriva anti-marcas ────────────────────────────────────────
+  const clock = () => {
+    const d = new Date();
+    $("clock").textContent = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  };
+  clock(); setInterval(clock, 10000);
+  setInterval(() => {
+    const x = (Math.random() - .5) * 1.4, y = (Math.random() - .5) * 1.4;
+    $("stage").style.transform = `translate(${x}vw, ${y}vh)`;
+  }, 90000);
+
+  // ── Utilidades ────────────────────────────────────────────────────────
+  const fmt = (s) => {
+    if (!isFinite(s) || s < 0) s = 0;
+    s = Math.floor(s);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = String(s % 60).padStart(2, "0");
+    return h ? `${h}:${String(m).padStart(2, "0")}:${r}` : `${m}:${r}`;
+  };
+  const imageOf = (meta) => meta && meta.images && meta.images[0] && meta.images[0].url;
+  const bgUrl = (u) => (u ? `url("${u.replace(/"/g, "%22")}")` : "none");
+
+  // Color dominante de la carátula (el proxy de Aura manda CORS).
+  const accentFrom = (url) => new Promise((resolve) => {
+    if (!url) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const c = document.createElement("canvas");
+        c.width = c.height = 24;
+        const g = c.getContext("2d");
+        g.drawImage(img, 0, 0, 24, 24);
+        const d = g.getImageData(0, 0, 24, 24).data;
+        let best = null, bestScore = -1;
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255;
+          const max = Math.max(r, gg, b), min = Math.min(r, gg, b);
+          const sat = max === 0 ? 0 : (max - min) / max;
+          const score = sat * (0.35 + max) * (max > 0.18 ? 1 : 0.2);
+          if (score > bestScore) { bestScore = score; best = [r, gg, b]; }
+        }
+        if (!best || bestScore < 0.12) return resolve(null);
+        // Aclara para que se lea sobre el fondo oscuro.
+        const lift = (v) => Math.round(255 * Math.min(1, 0.35 + v * 0.75));
+        resolve(best.map(lift));
+      } catch (e) { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+
+  // ── Estado en pantalla ────────────────────────────────────────────────
+  let shownKey = null;
+  let bgFront = "bgA";
+
+  const setBackdrop = (url) => {
+    const back = bgFront === "bgA" ? "bgB" : "bgA";
+    $(back).style.backgroundImage = bgUrl(url);
+    $(back).classList.add("on");
+    $(bgFront).classList.remove("on");
+    bgFront = back;
+  };
+
+  const showMedia = async (media) => {
+    const meta = (media && media.metadata) || {};
+    const key = (media && (media.contentId || media.contentUrl)) || null;
+    if (!key) {
+      body.classList.remove("has-media", "has-next");
+      shownKey = null;
+      return;
+    }
+    if (key === shownKey) return;
+    const first = shownKey === null;
+    shownKey = key;
+    const img = imageOf(meta);
+
+    $("text").classList.add("swap");
+    if (!first) $("cover").classList.add("swap");
+    await new Promise((r) => setTimeout(r, first ? 0 : 380));
+    if (shownKey !== key) return;
+
+    $("title").textContent = meta.title || "Sin título";
+    $("artist").textContent = meta.artist || meta.albumArtist || "";
+    const album = [meta.albumName, meta.releaseDate && String(meta.releaseDate).slice(0, 4)].filter(Boolean).join(" · ");
+    $("album").textContent = album;
+    $("cover").style.backgroundImage = bgUrl(img);
+    $("coverPh").style.display = img ? "none" : "grid";
+    setBackdrop(img);
+    body.classList.add("has-media");
+    requestAnimationFrame(() => {
+      $("text").classList.remove("swap");
+      $("cover").classList.remove("swap");
+    });
+
+    const rgb = await accentFrom(img);
+    if (shownKey !== key) return;
+    const root = document.documentElement.style;
+    if (rgb) {
+      root.setProperty("--accent", `rgb(${rgb.join(",")})`);
+      root.setProperty("--accent-soft", `rgba(${rgb.join(",")}, .4)`);
+    } else {
+      root.setProperty("--accent", "#7ad7f0");
+      root.setProperty("--accent-soft", "rgba(122, 215, 240, .35)");
+    }
+    updateNext();
+  };
+
+  const updateNext = () => {
+    try {
+      const q = player.getQueueManager();
+      const items = (q && q.getItems()) || [];
+      const i = q ? q.getCurrentItemIndex() : -1;
+      const next = i >= 0 ? items[i + 1] : null;
+      const meta = next && next.media && next.media.metadata;
+      if (!meta) { body.classList.remove("has-next"); return; }
+      $("nextTitle").textContent = meta.title || "";
+      $("nextArtist").textContent = meta.artist || "";
+      $("nextThumb").style.backgroundImage = bgUrl(imageOf(meta));
+      body.classList.add("has-next");
+    } catch (e) {
+      body.classList.remove("has-next");
+    }
+  };
+
+  const setState = (s) => {
+    body.classList.toggle("playing", s === "PLAYING");
+    body.classList.toggle("paused", s === "PAUSED");
+    body.classList.toggle("buffering", s === "BUFFERING");
+  };
+
+  const tick = () => {
+    const pos = player.getCurrentTimeSec();
+    const dur = player.getDurationSec();
+    $("fill").style.width = dur > 0 ? `${Math.min(100, (pos / dur) * 100)}%` : "0%";
+    $("elapsed").textContent = fmt(pos);
+    $("remaining").textContent = dur > 0 ? `-${fmt(dur - pos)}` : "";
+  };
+  setInterval(tick, 500);
+
+  // ── Eventos del reproductor ───────────────────────────────────────────
+  player.addEventListener(Ev.PLAYER_LOAD_COMPLETE, () => {
+    showMedia(player.getMediaInformation());
+    updateNext();
+  });
+  player.addEventListener(Ev.MEDIA_STATUS, (e) => {
+    const st = e.mediaStatus;
+    if (!st) return;
+    setState(st.playerState);
+    if (st.media) showMedia(st.media);
+    updateNext();
+  });
+  player.addEventListener([Ev.PLAYING, Ev.PLAY], () => setState("PLAYING"));
+  player.addEventListener(Ev.PAUSE, () => setState("PAUSED"));
+  player.addEventListener([Ev.BUFFERING, Ev.WAITING], (e) => {
+    if (e.isBuffering === false) return;
+    setState("BUFFERING");
+  });
+  player.addEventListener(Ev.MEDIA_FINISHED, () => {
+    setState("IDLE");
+    setTimeout(() => {
+      if (!player.getMediaInformation()) {
+        body.classList.remove("has-media", "has-next");
+        shownKey = null;
+      }
+    }, 1500);
+  });
+  player.addEventListener(Ev.ERROR, () => {
+    $("idleText").textContent = "No se ha podido reproducir esta canción";
+  });
+
+  // ── Arranque ──────────────────────────────────────────────────────────
+  const options = new fw.CastReceiverOptions();
+  options.skipPlayersLoad = true;           // audio progresivo: no hacen falta Shaka ni HLS
+  options.disableIdleTimeout = false;
+  options.supportedCommands =
+    fw.messages.Command.ALL_BASIC_MEDIA |
+    fw.messages.Command.QUEUE_NEXT |
+    fw.messages.Command.QUEUE_PREV |
+    fw.messages.Command.QUEUE_REPEAT_ALL |
+    fw.messages.Command.QUEUE_REPEAT_ONE;
+  options.playbackConfig = new fw.PlaybackConfig();
+  options.playbackConfig.autoResumeDuration = 2;
+  // Vista previa fuera de un Chromecast: ?demo=<carátula>
+  const demo = new URLSearchParams(location.search);
+  if (demo.has("demo")) {
+    const still = document.createElement("style");
+    still.textContent = "*, *::before, *::after { transition: none !important; }";
+    document.head.appendChild(still);
+    const cover = demo.get("demo");
+    showMedia({
+      contentId: "demo",
+      metadata: { title: "Nice To Know You", artist: "Incubus", albumName: "Morning View", releaseDate: "2001", images: cover ? [{ url: cover }] : [] },
+    });
+    setState(demo.get("state") || "PLAYING");
+    player.getCurrentTimeSec = () => 104;
+    player.getDurationSec = () => 283;
+    $("nextTitle").textContent = "Circles";
+    $("nextArtist").textContent = "Incubus";
+    $("nextThumb").style.backgroundImage = bgUrl(cover);
+    body.classList.add("has-next");
+    return;
+  }
+  context.setLoggerLevel(cast.framework.LoggerLevel.NONE);
+  context.start(options);
+})();
+</script>
+</body>
+</html>
